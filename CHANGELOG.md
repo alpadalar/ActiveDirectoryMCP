@@ -218,6 +218,10 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Fixed
 
+- The `health` tool reports `status: ok` when LDAP answers. Over stdio it reported
+  `unknown` whenever the opt-in startup tests (`RUN_TESTS_ON_START`) had not run, which is
+  the default; only failed startup tests now change the status. A disconnected LDAP probe
+  reports `degraded` instead of `ok`.
 - `get_rootdse_info` works with a loaded schema (`skip_schema: false`, the default). It
   requested the rootDSE attributes by name, which ldap3 checks against the directory schema
   and rejected (`invalid attribute type defaultNamingContext`); it now requests `*` and still

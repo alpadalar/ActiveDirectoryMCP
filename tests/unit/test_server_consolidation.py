@@ -210,6 +210,25 @@ def test_stdio_handler_exception_returns_error_json() -> None:
         assert json.loads(result.root.content[0].text) == {"error": "kaboom"}
 
 
+@pytest.mark.parametrize(
+    ("tests_passed", "extras"),
+    [
+        (None, {"tests_passed": None}),
+        (True, {"tests_passed": True}),
+        (False, {"tests_passed": False, "status": "degraded"}),
+    ],
+)
+def test_stdio_health_extras_change_status_only_on_failed_startup_tests(
+    tests_passed: bool | None, extras: dict[str, object]
+) -> None:
+    import active_directory_mcp.server as mod
+
+    with _offline_env(STDIO_MOD):
+        server = mod.ActiveDirectoryMCPServer()
+        server._tests_passed = tests_passed
+        assert server._health_extras() == extras
+
+
 # ------------------------------------------------------------ SEC-02 wiring
 
 

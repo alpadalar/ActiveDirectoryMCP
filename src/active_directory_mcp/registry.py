@@ -134,6 +134,8 @@ def _health(ctx: ToolContext) -> List[Content]:
         connection = ctx.ldap_manager.test_connection()
         info["ldap_connection"] = "connected" if connection.get("connected") else "disconnected"
         info["ldap_server"] = connection.get("server", "unknown")
+        if not connection.get("connected"):
+            info["status"] = "degraded"
     except Exception as exc:
         logger.error("health probe failed: %s", exc)
         info["ldap_connection"] = "error"
