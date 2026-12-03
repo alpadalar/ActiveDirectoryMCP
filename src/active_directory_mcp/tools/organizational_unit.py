@@ -1,16 +1,22 @@
 """Organizational Unit management tools for Active Directory."""
 
 import logging
-from typing import Any, Dict, List, Optional, cast
+from typing import Any, Dict, List, Optional, Set, cast
 
 import ldap3
 from ldap3 import MODIFY_REPLACE
+from ldap3.utils.dn import safe_rdn
 from mcp.types import TextContent as Content
 
 from .. import validation
 from ..core.logging import log_ldap_operation
 from ..validation import ValidationError
 from .base import BaseTool
+
+# Object classes move_object accepts (computer is also a user).
+_MOVABLE_CLASSES = frozenset({"user", "group", "computer", "contact"})
+# SERVER_TRUST_ACCOUNT (DC) and PARTIAL_SECRETS_ACCOUNT (RODC).
+_DOMAIN_CONTROLLER_UAC = 0x2000 | 0x04000000
 
 logger = logging.getLogger("active-directory-mcp.OrganizationalUnitTools")
 
@@ -437,6 +443,148 @@ class OrganizationalUnitTools(BaseTool):
 
         except Exception as e:
             return self._handle_ldap_error(e, "delete_ou", ou_dn)
+
+    def move_object(self, object_dn: str, new_parent_dn: str) -> List[Content]:
+        """
+        Move a user, group, computer or contact to another OU.
+
+        Allowed targets are an OU, the domain root and the default ``CN=Users`` and
+        ``CN=Computers`` containers directly under base_dn. Other containers
+        (``CN=System``, ``CN=AdminSDHolder,CN=System``, ...) are refused: an account
+        moved there drops out of the usual views and its OU-linked GPOs. Domain
+        controllers are refused like privileged accounts.
+
+        Args:
+            object_dn: Distinguished name of the object to move
+            new_parent_dn: Distinguished name of the target OU or default container
+
+        Returns:
+            List of MCP content objects with result
+        """
+        try:
+            # Validate DNs (well formed and confined to base_dn) before any LDAP call
+            try:
+                object_dn = self._confined_dn(object_dn, allow_base=False)
+                new_parent_dn = self._confined_dn(new_parent_dn)
+                if validation.is_dn_under(new_parent_dn, object_dn):
+                    raise ValidationError(
+                        "new_parent_dn must not be the object itself or beneath it"
+                    )
+            except ValidationError as exc:
+                return self._dn_error(
+                    "move_object", exc, object_dn=object_dn, new_parent_dn=new_parent_dn
+                )
+
+            existing = self.ldap.search(
+                search_base=object_dn,
+                search_filter="(objectClass=*)",
+                attributes=["objectClass", "sAMAccountName", "adminCount", "userAccountControl"],
+                search_scope=ldap3.BASE,
+            )
+            if not existing:
+                return self._move_object_error(f"Object not found: {object_dn}", object_dn)
+            attributes = existing[0]["attributes"]
+            classes = self._object_classes(attributes)
+            if not classes & _MOVABLE_CLASSES:
+                if "organizationalunit" in classes:
+                    hint = "it is an OU; use move_organizational_unit"
+                else:
+                    hint = "only users, groups, computers and contacts can be moved"
+                return self._move_object_error(f"Cannot move {object_dn}: {hint}", object_dn)
+
+            name = self._get_attr_value(attributes, "sAMAccountName", "")
+            refusal = self._protected_target_refusal(
+                "move_object", [name], self._get_attr_value(attributes, "adminCount")
+            )
+            if refusal is not None:
+                return refusal
+            uac = self._to_int(self._get_attr_value(attributes, "userAccountControl"), 0)
+            if (
+                uac & _DOMAIN_CONTROLLER_UAC
+                and self.ldap.security_config.protect_privileged_targets
+            ):
+                self.logger.warning(f"move_object: refused domain controller '{object_dn}'")
+                return self._format_response(
+                    {
+                        "success": False,
+                        "error_code": "protected_target",
+                        "error": (
+                            f"'{name or object_dn}' is a domain controller account; moving it "
+                            "out of its OU removes the Default Domain Controllers Policy. Set "
+                            "security.protect_privileged_targets to false in the server "
+                            "configuration to permit it."
+                        ),
+                        "operation": "move_object",
+                        "target": name or object_dn,
+                        "setting": "security.protect_privileged_targets",
+                    },
+                    "move_object",
+                )
+
+            # The target must exist and be an OU, the domain root or a default container
+            parent = self.ldap.search(
+                search_base=new_parent_dn,
+                search_filter="(objectClass=*)",
+                attributes=["objectClass"],
+                search_scope=ldap3.BASE,
+            )
+            if not parent:
+                return self._move_object_error(
+                    f"Target OU not found: {new_parent_dn}", object_dn, new_parent_dn
+                )
+            if not self._is_allowed_move_target(new_parent_dn, parent[0]["attributes"]):
+                return self._move_object_error(
+                    f"Target {new_parent_dn} is not allowed: use an OU, the domain root or "
+                    "the default CN=Users / CN=Computers container",
+                    object_dn,
+                    new_parent_dn,
+                )
+
+            self.logger.info(f"Moving {object_dn} to {new_parent_dn}")
+
+            success = self.ldap.move(object_dn, new_parent_dn)
+
+            if success:
+                new_dn = "+".join(safe_rdn(object_dn, decompose=False)) + "," + new_parent_dn
+                log_ldap_operation("move_object", object_dn, True, f"Moved to: {new_dn}")
+                return self._success_response(
+                    "Object moved successfully",
+                    {"old_dn": object_dn, "new_dn": new_dn, "new_parent_dn": new_parent_dn},
+                )
+            else:
+                raise Exception("Failed to move object")
+
+        except Exception as e:
+            return self._handle_ldap_error(e, "move_object", object_dn)
+
+    @staticmethod
+    def _object_classes(attributes: Dict[str, Any]) -> Set[str]:
+        """Lower-cased objectClass values of an entry."""
+        value = attributes.get("objectClass") or []
+        if isinstance(value, str):
+            value = [value]
+        return {str(item).lower() for item in value}
+
+    def _is_allowed_move_target(self, dn: str, attributes: Dict[str, Any]) -> bool:
+        """An OU, the domain root, or the default Users / Computers container."""
+        classes = self._object_classes(attributes)
+        if classes & {"organizationalunit", "domain", "domaindns"}:
+            return True
+        if "container" not in classes:
+            return False
+        base = self._base_dn()
+        return any(
+            validation.is_dn_under(dn, default) and validation.is_dn_under(default, dn)
+            for default in (f"CN=Users,{base}", f"CN=Computers,{base}")
+        )
+
+    def _move_object_error(
+        self, error: str, object_dn: str, new_parent_dn: Optional[str] = None
+    ) -> List[Content]:
+        payload: Dict[str, Any] = {"success": False, "error": error, "object_dn": object_dn}
+        if new_parent_dn is not None:
+            payload["new_parent_dn"] = new_parent_dn
+        return self._format_response(payload, "move_object")
 
     def move_ou(self, ou_dn: str, new_parent_dn: str) -> List[Content]:
         """

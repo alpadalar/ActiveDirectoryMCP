@@ -46,7 +46,7 @@ def test_every_tool_advertises_its_risk_class(collect: Any) -> None:
 def test_risk_class_counts() -> None:
     hints = [tool_annotations(name) for name in RISK_CLASSIFICATION]
     assert sum(h.readOnlyHint for h in hints) == 25  # 24 + list_domains
-    assert sum(not h.readOnlyHint and not h.destructiveHint for h in hints) == 17
+    assert sum(not h.readOnlyHint and not h.destructiveHint for h in hints) == 18
     assert sum(bool(h.destructiveHint) for h in hints) == 4
 
 

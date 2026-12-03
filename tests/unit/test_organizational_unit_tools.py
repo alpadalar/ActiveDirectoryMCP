@@ -282,6 +282,168 @@ def test_move_organizational_unit_alias_param_names(ou_tools, mock_ldap_manager)
     )
 
 
+# ----------------------------------------------------------------- move_object
+
+COMPUTER = "CN=PC01,CN=Computers,DC=test,DC=local"
+COMPUTER_CLASSES = ["top", "person", "organizationalPerson", "user", "computer"]
+
+
+def _computer(dn=COMPUTER, **attrs):
+    attrs.setdefault("userAccountControl", 4096)
+    return ldap_entry(dn, objectClass=COMPUTER_CLASSES, sAMAccountName="PC01$", **attrs)
+
+
+def _move_searches(mock_ldap_manager, obj, target):
+    """First BASE search reads the object, the second one the target."""
+    calls = iter([obj, target])
+    mock_ldap_manager.search.side_effect = lambda **_: next(calls)
+
+
+def test_move_object_success(ou_tools, mock_ldap_manager):
+    _move_searches(mock_ldap_manager, [_computer()], [_ou()])
+    data = parse_response(ou_tools.move_object(COMPUTER, OU))
+    assert data["success"] is True
+    assert data["new_dn"] == f"CN=PC01,{OU}"
+    mock_ldap_manager.move.assert_called_once_with(COMPUTER, OU)
+    reads = [c.kwargs for c in mock_ldap_manager.search.call_args_list]
+    assert [r["search_base"] for r in reads] == [COMPUTER, OU]
+    assert "objectClass" in reads[0]["attributes"]
+    assert "userAccountControl" in reads[0]["attributes"]
+    assert "objectClass" in reads[1]["attributes"]
+
+
+@pytest.mark.parametrize(
+    "classes",
+    [
+        ["top", "person", "organizationalPerson", "user"],
+        ["top", "group"],
+        ["top", "person", "organizationalPerson", "contact"],
+    ],
+    ids=["user", "group", "contact"],
+)
+def test_move_object_accepts_each_supported_type(ou_tools, mock_ldap_manager, classes):
+    obj = ldap_entry("CN=x,OU=Old,DC=test,DC=local", objectClass=classes, sAMAccountName="x")
+    _move_searches(mock_ldap_manager, [obj], [_ou()])
+    assert parse_response(ou_tools.move_object(obj["dn"], OU))["success"] is True
+
+
+def test_move_object_keeps_escaped_rdn(ou_tools, mock_ldap_manager):
+    user = "CN=Smith\\, John,OU=Old,DC=test,DC=local"
+    obj = ldap_entry(user, objectClass=["top", "user"], sAMAccountName="jsmith")
+    _move_searches(mock_ldap_manager, [obj], [_ou()])
+    data = parse_response(ou_tools.move_object(user, OU))
+    assert data["success"] is True
+    assert data["new_dn"] == f"CN=Smith\\, John,{OU}"
+
+
+def test_move_object_missing_object_target_and_failure(ou_tools, mock_ldap_manager):
+    mock_ldap_manager.search.return_value = []
+    assert parse_response(ou_tools.move_object(COMPUTER, OU))["error"].startswith(
+        "Object not found"
+    )
+
+    _move_searches(mock_ldap_manager, [_computer()], [])
+    assert parse_response(ou_tools.move_object(COMPUTER, OU))["error"].startswith(
+        "Target OU not found"
+    )
+
+    _move_searches(mock_ldap_manager, [_computer()], [_ou()])
+    mock_ldap_manager.move.side_effect = Exception("x")
+    assert parse_response(ou_tools.move_object(COMPUTER, OU))["success"] is False
+
+
+@pytest.mark.parametrize(
+    "classes,hint",
+    [
+        (OU_CLASSES, "move_organizational_unit"),
+        (["top", "container"], "only users, groups, computers and contacts"),
+        (["top", "groupPolicyContainer"], "only users, groups, computers and contacts"),
+    ],
+    ids=["ou", "container", "gpo"],
+)
+def test_move_object_refuses_unsupported_object_types(ou_tools, mock_ldap_manager, classes, hint):
+    obj = ldap_entry("CN=x,OU=Old,DC=test,DC=local", objectClass=classes)
+    mock_ldap_manager.search.return_value = [obj]
+    data = parse_response(ou_tools.move_object(obj["dn"], OU))
+    assert data["success"] is False
+    assert hint in data["error"]
+    mock_ldap_manager.move.assert_not_called()
+
+
+def test_move_object_into_itself_rejected_without_ldap(ou_tools, mock_ldap_manager):
+    data = parse_response(ou_tools.move_object(OU, f"OU=Child,{OU}"))
+    assert data["success"] is False
+    mock_ldap_manager.search.assert_not_called()
+    mock_ldap_manager.move.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        ldap_entry(
+            "CN=Domain Admins,CN=Users,DC=test,DC=local",
+            objectClass=["top", "group"],
+            sAMAccountName="Domain Admins",
+        ),
+        ldap_entry(
+            "CN=admin2,OU=Old,DC=test,DC=local",
+            objectClass=["top", "user"],
+            sAMAccountName="admin2",
+            adminCount=1,
+        ),
+        _computer("CN=DC01,OU=Domain Controllers,DC=test,DC=local", userAccountControl=532480),
+        _computer("CN=RODC1,OU=Domain Controllers,DC=test,DC=local", userAccountControl=83890176),
+    ],
+    ids=["privileged-name", "admincount", "domain-controller", "rodc"],
+)
+def test_move_object_refuses_privileged_targets(ou_tools, mock_ldap_manager, entry):
+    mock_ldap_manager.search.return_value = [entry]
+    data = parse_response(ou_tools.move_object(entry["dn"], OU))
+    assert data["success"] is False
+    assert data["error_code"] == "protected_target"
+    mock_ldap_manager.move.assert_not_called()
+
+
+def test_move_object_domain_controller_allowed_when_protection_is_off(ou_tools, mock_ldap_manager):
+    mock_ldap_manager.security_config.protect_privileged_targets = False
+    dc = _computer("CN=DC01,OU=Domain Controllers,DC=test,DC=local", userAccountControl=532480)
+    _move_searches(mock_ldap_manager, [dc], [_ou()])
+    assert parse_response(ou_tools.move_object(dc["dn"], OU))["success"] is True
+
+
+@pytest.mark.parametrize(
+    "target,classes",
+    [
+        ("DC=test,DC=local", ["top", "domain", "domainDNS"]),
+        ("CN=Users,DC=test,DC=local", ["top", "container"]),
+        ("cn=computers,dc=test,dc=local", ["top", "container"]),
+    ],
+    ids=["domain-root", "users", "computers-lowercase"],
+)
+def test_move_object_allowed_non_ou_targets(ou_tools, mock_ldap_manager, target, classes):
+    _move_searches(mock_ldap_manager, [_computer()], [ldap_entry(target, objectClass=classes)])
+    assert parse_response(ou_tools.move_object(COMPUTER, target))["success"] is True
+
+
+@pytest.mark.parametrize(
+    "target,classes",
+    [
+        ("CN=System,DC=test,DC=local", ["top", "container"]),
+        ("CN=AdminSDHolder,CN=System,DC=test,DC=local", ["top", "container"]),
+        ("CN=ForeignSecurityPrincipals,DC=test,DC=local", ["top", "container"]),
+        ("CN=Users,OU=Sales,DC=test,DC=local", ["top", "container"]),
+        ("CN=Some Group,OU=Sales,DC=test,DC=local", ["top", "group"]),
+    ],
+    ids=["system", "adminsdholder", "fsp", "nested-users-lookalike", "group"],
+)
+def test_move_object_refuses_other_targets(ou_tools, mock_ldap_manager, target, classes):
+    _move_searches(mock_ldap_manager, [_computer()], [ldap_entry(target, objectClass=classes)])
+    data = parse_response(ou_tools.move_object(COMPUTER, target))
+    assert data["success"] is False
+    assert "is not allowed" in data["error"]
+    mock_ldap_manager.move.assert_not_called()
+
+
 # ----------------------------------------------------------- get_ou_contents
 
 
@@ -421,6 +583,8 @@ OUTSIDE = "OU=X,DC=evil,DC=com"
         lambda t: t.delete_ou(OUTSIDE, force=True),
         lambda t: t.move_ou(OUTSIDE, "DC=test,DC=local"),
         lambda t: t.move_ou(OU, OUTSIDE),
+        lambda t: t.move_object(OUTSIDE, OU),
+        lambda t: t.move_object(COMPUTER, OUTSIDE),
         lambda t: t.get_ou_contents(OUTSIDE),
     ],
     ids=[
@@ -434,6 +598,8 @@ OUTSIDE = "OU=X,DC=evil,DC=com"
         "delete-force",
         "move-src",
         "move-dest",
+        "move-object-src",
+        "move-object-dest",
         "contents",
     ],
 )
