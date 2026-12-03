@@ -346,6 +346,11 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Security
 
+- `uv.lock` pins `dnspython` 2.9.2 (from 2.9.0) for CVE-2026-128089. The Docker runtime
+  stage runs `apt-get upgrade`, so Debian security fixes that are not yet in the
+  `python:3.13-slim` base image (such as `libzstd1` for CVE-2026-124851) are applied; the base
+  image digest and uv (0.13.12) are refreshed. Dependabot no longer proposes a new Python
+  minor version for the image (it proposed 3.15, which the test matrix does not cover).
 - `uv.lock` pins `pyasn1` 0.6.5 (from 0.6.4, pulled in by `ldap3`), fixing the denial-of-service
   issues CVE-2026-119194, CVE-2026-119195, CVE-2026-119196 and CVE-2026-119197 that fail the
   container scan.
