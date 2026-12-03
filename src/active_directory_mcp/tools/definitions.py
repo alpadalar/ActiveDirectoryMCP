@@ -324,11 +324,13 @@ Example:
 
 Maintains OU relationships during move."""
 
-MOVE_OBJECT_DESC = """Move a user, group, computer or contact to another OU or container.
+MOVE_OBJECT_DESC = """Move a user, group, computer or contact to another OU.
 
 Files an object in the right place, for example a new computer from the default Computers
-container into its OU. Both DNs must be inside the configured base_dn. Privileged accounts and
-groups are refused.
+container into its OU. Both DNs must be inside the configured base_dn. The target must be an
+OU, the domain root or the default CN=Users / CN=Computers container; other containers such as
+CN=System are refused. Privileged accounts and groups and domain controllers are refused. To
+move an OU, use move_organizational_unit.
 
 Example:
 - move_object(object_dn="CN=PC01,CN=Computers,DC=company,DC=com",
@@ -866,7 +868,10 @@ TOOL_INPUT_SCHEMAS: Dict[str, Dict[str, Any]] = {
             },
             "new_parent_dn": {
                 "type": "string",
-                "description": "Distinguished name of the target OU or container",
+                "description": (
+                    "Distinguished name of the target OU, the domain root or the default "
+                    "CN=Users / CN=Computers container"
+                ),
             },
         },
         "required": ["object_dn", "new_parent_dn"],

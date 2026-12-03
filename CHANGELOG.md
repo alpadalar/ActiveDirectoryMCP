@@ -11,8 +11,8 @@ The MCP tool names and parameters of the 42 original tools are unchanged in this
 They are frozen and enforced by the golden snapshots in `tests/golden/`. Three additive
 read-only tools and one additive write tool, `move_object`, were added (see Added). A
 configuration with several domains adds an optional `domain` argument to every tool and a
-read-only `list_domains` tool; with one domain the tool surface is exactly the frozen one. For vulnerability reporting and the supported
-security model, see [SECURITY.md](SECURITY.md).
+read-only `list_domains` tool; with one domain the tool surface is exactly the frozen one.
+For vulnerability reporting and the supported security model, see [SECURITY.md](SECURITY.md).
 
 ### Breaking changes (read before upgrading)
 
@@ -52,11 +52,14 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Added
 
-- New write tool `move_object`: move a user, group, computer or contact to another OU or
-  container, for example a new computer from the default `Computers` container into its OU.
-  Until now only whole OUs could be moved (`move_organizational_unit`). Both DNs are confined
-  to `base_dn` and validated before any LDAP call, the target may not be the object itself or
-  beneath it, privileged targets are refused like other privilege-sensitive changes
+- New write tool `move_object`: move a user, group, computer or contact to another OU, for
+  example a new computer from the default `Computers` container into its OU. Until now only
+  whole OUs could be moved (`move_organizational_unit`). Both DNs are confined to `base_dn`
+  and validated before any LDAP call, and the target may not be the object itself or beneath
+  it. The target must be an OU, the domain root or the default `CN=Users` / `CN=Computers`
+  container; system containers such as `CN=System` or `CN=AdminSDHolder` are refused.
+  Privileged accounts and groups and domain controllers (`SERVER_TRUST_ACCOUNT` or
+  `PARTIAL_SECRETS_ACCOUNT`) are refused like other privilege-sensitive changes
   (`security.protect_privileged_targets`), and the tool is classified as a write
   (`security.allow_writes`, audit trail).
 - Audit trail: every write and destructive tool call is recorded as one JSON line
@@ -67,9 +70,9 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
   `get_tls_posture` (configured TLS settings, live channel ldaps/starttls/plaintext, TLS
   version and cipher when available, and findings; no secrets or paths are returned).
 - The tool count goes from 42 to 46: the 42 original tools unchanged plus 3 additive
-  read-only tools and the additive write tool `move_object`. The golden snapshots changed additively only: the original 42 entries
-  are byte-identical (enforced by a fingerprint test, `tests/unit/test_golden_additive.py`);
-  the only altered existing line is `tool_count`.
+  read-only tools and the additive write tool `move_object`. The golden snapshots changed
+  additively only: the original 42 entries are byte-identical (enforced by a fingerprint
+  test, `tests/unit/test_golden_additive.py`); the only altered existing line is `tool_count`.
 - One server instance can serve several Active Directory domains. A config file with a
   `domains` object lists each domain as a path to a single-domain config or inline, plus
   `default_domain`, top-level `logging` and `http_auth`. With more than one domain every tool

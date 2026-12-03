@@ -373,7 +373,7 @@ settings.
 | `create_organizational_unit` | write | Create an OU |
 | `modify_organizational_unit` | write | Modify OU attributes |
 | `move_organizational_unit` | write | Move an OU to a new parent |
-| `move_object` | write | Move a user, group, computer or contact to another OU or container |
+| `move_object` | write | Move a user, group, computer or contact to another OU (or the default Users / Computers container) |
 | `delete_organizational_unit` | destructive | Delete an OU (also when empty) |
 
 ### Security and audit
