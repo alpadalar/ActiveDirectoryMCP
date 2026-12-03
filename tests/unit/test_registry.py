@@ -363,15 +363,13 @@ def test_test_connection_error_is_structured() -> None:
 def test_health_ok_and_extras_merged_last() -> None:
     manager = Mock()
     manager.test_connection.return_value = {"connected": True, "server": "dc1"}
-    ctx = make_ctx(
-        ldap_manager=manager, health_extras=lambda: {"tests_passed": True, "status": "unknown"}
-    )
+    ctx = make_ctx(ldap_manager=manager, health_extras=lambda: {"tests_passed": None})
     data = _json(_handler(ctx, "health")())
     assert data["server"] == "TestServer"
     assert data["ldap_connection"] == "connected"
     assert data["ldap_server"] == "dc1"
-    assert data["tests_passed"] is True
-    assert data["status"] == "unknown"
+    assert data["tests_passed"] is None
+    assert data["status"] == "ok"
     assert "timestamp" in data
 
 
@@ -402,7 +400,14 @@ def test_health_disconnected() -> None:
     data = _json(_handler(make_ctx(ldap_manager=manager), "health")())
     assert data["ldap_connection"] == "disconnected"
     assert data["ldap_server"] == "unknown"
-    assert data["status"] == "ok"
+    assert data["status"] == "degraded"
+
+
+def test_health_disconnected_is_not_masked_by_extras_status() -> None:
+    manager = Mock()
+    manager.test_connection.return_value = {"connected": False}
+    ctx = make_ctx(ldap_manager=manager, health_extras=lambda: {"status": "ok"})
+    assert _json(_handler(ctx, "health")())["status"] == "degraded"
 
 
 def test_get_schema_info_endpoint_only_when_set() -> None:

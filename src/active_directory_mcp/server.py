@@ -189,14 +189,15 @@ class ActiveDirectoryMCPServer:
                 ]
 
     def _health_extras(self) -> Dict[str, Any]:
-        """Stdio-specific fields merged into the shared ``health`` tool response."""
-        if self._tests_passed is True:
-            status = "ok"
-        elif self._tests_passed is False:
-            status = "degraded"
-        else:
-            status = "unknown"
-        return {"tests_passed": self._tests_passed, "status": status}
+        """Stdio-specific fields merged into the shared ``health`` tool response.
+
+        Only failed startup tests change the status; when they were not run (the default)
+        the status comes from the LDAP probe alone.
+        """
+        extras: Dict[str, Any] = {"tests_passed": self._tests_passed}
+        if self._tests_passed is False:
+            extras["status"] = "degraded"
+        return extras
 
     async def _run_server(self) -> None:
         """Run the MCP server with stdio transport."""
