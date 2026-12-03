@@ -159,13 +159,28 @@ class TestRootDse:
         assert kwargs["search_base"] == ""
         assert kwargs["search_filter"] == "(objectClass=*)"
         assert kwargs["search_scope"] == ldap3.BASE
-        assert kwargs["attributes"] == list(ROOTDSE_ATTRIBUTES)
+        assert kwargs["attributes"] == [ldap3.ALL_ATTRIBUTES]
         info = data["rootdse"]
         assert info["dnsHostName"] == "dc.test.local"
         assert info["supportedLDAPVersion"] == ["2", "3"]
         assert info["currentTime"].startswith("2026-01-02T03:04:05")
         assert info["serverName"] == "CN=DC,CN=Servers"
         assert "schemaNamingContext" not in info and "unlisted" not in info
+
+    def test_request_passes_ldap3_schema_check(self, directory_tools, mock_ldap_manager):
+        """The requested attributes must survive ldap3's check against a loaded AD schema;
+        the rootDSE names themselves are not schema attribute types (issue #22)."""
+        from ldap3.core.exceptions import LDAPAttributeError
+        from ldap3.operation.search import build_attribute_selection
+
+        schema = ldap3.Server("dc.example.com", get_info=ldap3.OFFLINE_AD_2012_R2).schema
+        with pytest.raises(LDAPAttributeError):
+            build_attribute_selection(list(ROOTDSE_ATTRIBUTES), schema)
+
+        mock_ldap_manager.search.return_value = [{"dn": "", "attributes": {}}]
+        directory_tools.get_rootdse_info()
+        requested = mock_ldap_manager.search.call_args.kwargs["attributes"]
+        build_attribute_selection(requested, schema)
 
     def test_attribute_names_matched_case_insensitively(self, directory_tools, mock_ldap_manager):
         mock_ldap_manager.search.return_value = [

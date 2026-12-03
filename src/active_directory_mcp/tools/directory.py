@@ -166,10 +166,12 @@ class DirectoryTools(BaseTool):
     def get_rootdse_info(self) -> List[Any]:
         """Return an allow-listed subset of the server's rootDSE."""
         try:
+            # Request "*": with a loaded schema ldap3 rejects the rootDSE names, which are
+            # not schema attribute types. The reply is reduced to ROOTDSE_ATTRIBUTES below.
             entries = self.ldap.search(
                 search_base="",
                 search_filter="(objectClass=*)",
-                attributes=list(ROOTDSE_ATTRIBUTES),
+                attributes=[ldap3.ALL_ATTRIBUTES],
                 search_scope=ldap3.BASE,
             )
             if not entries:

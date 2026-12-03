@@ -218,6 +218,10 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Fixed
 
+- `get_rootdse_info` works with a loaded schema (`skip_schema: false`, the default). It
+  requested the rootDSE attributes by name, which ldap3 checks against the directory schema
+  and rejected (`invalid attribute type defaultNamingContext`); it now requests `*` and still
+  returns only the allow-listed attributes.
 - Docker images (release and the CI container scan) rebuild the runtime stage instead of
   reusing it from the build cache, so they pick up current Debian security fixes; the
   dependency stage is still cached.
