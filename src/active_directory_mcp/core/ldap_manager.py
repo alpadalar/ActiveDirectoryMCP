@@ -1,9 +1,11 @@
 """LDAP connection manager for Active Directory."""
 
 import base64
+import importlib
 import logging
 import os
 import ssl
+import sys
 import time
 from threading import Lock
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple, TypeVar, Union
@@ -62,6 +64,28 @@ logger = logging.getLogger("active-directory-mcp.ldap_manager")
 # A connection idle this long is replaced before use: AD drops idle connections after
 # MaxConnIdleTime (900 s by default), and load balancers and NAT devices often sooner.
 _MAX_IDLE_SECONDS = 300
+
+
+class KerberosLoginError(LDAPException):
+    """The KDC refused the configured login; retrying it would only risk a lockout."""
+
+
+def _import_gssapi() -> Any:
+    """The ``gssapi`` package, refused when it cannot do channel binding with AD."""
+    try:
+        gssapi = importlib.import_module("gssapi")
+    except ImportError as e:
+        raise LDAPException(
+            "auth 'kerberos' needs the 'gssapi' package (pip install gssapi)"
+        ) from e
+    # Apple's GSS.framework lacks the MIT credential-store extension, and AD rejects the
+    # channel bindings it sends ("AcceptSecurityContext error, data 57").
+    if sys.platform == "darwin" and not hasattr(gssapi.raw, "acquire_cred_from"):
+        raise LDAPException(
+            "gssapi is built against macOS GSS.framework, whose channel bindings Active "
+            "Directory rejects; rebuild it against MIT krb5 (see README, Kerberos)"
+        )
+    return gssapi
 
 
 def _default_ca_locations() -> Dict[str, Any]:
@@ -203,6 +227,9 @@ class LDAPManager:
             attempts = (
                 max_attempts if max_attempts is not None else self.performance_config.max_retries
             )
+            kerberos = self.ad_config.auth == "kerberos"
+            # Obtained before any retry: a refused password is never retried into a lockout.
+            credentials = self._kerberos_credentials() if kerberos else None
 
             for attempt in range(attempts):
                 try:
@@ -212,23 +239,33 @@ class LDAPManager:
                         try:
                             logger.debug(f"Attempting connection to {server.host}:{server.port}")
 
-                            connection = Connection(
-                                server,
-                                user=self.ad_config.bind_dn,
-                                password=(
-                                    self.ad_config.password.get_secret_value()
-                                    if self.ad_config.password is not None
-                                    else None
-                                ),
-                                auto_bind=self.ad_config.auto_bind,
-                                receive_timeout=self.ad_config.receive_timeout,
-                                authentication=ldap3.SIMPLE,
-                                check_names=not self.ad_config.skip_schema,
-                                raise_exceptions=True,
-                            )
+                            if kerberos:
+                                # The bind consumes the credentials; a later attempt needs new ones.
+                                attempt_credentials, credentials = (
+                                    credentials or self._kerberos_credentials(),
+                                    None,
+                                )
+                                connection = self._kerberos_bind(server, attempt_credentials)
+                                bound = True
+                            else:
+                                connection = Connection(
+                                    server,
+                                    user=self.ad_config.bind_dn,
+                                    password=(
+                                        self.ad_config.password.get_secret_value()
+                                        if self.ad_config.password is not None
+                                        else None
+                                    ),
+                                    auto_bind=self.ad_config.auto_bind,
+                                    receive_timeout=self.ad_config.receive_timeout,
+                                    authentication=ldap3.SIMPLE,
+                                    check_names=not self.ad_config.skip_schema,
+                                    raise_exceptions=True,
+                                )
 
-                            # Test the connection
-                            if connection.bind():
+                                bound = connection.bind()
+
+                            if bound:
                                 self._connection = connection
                                 self._last_used = time.monotonic()
                                 logger.info(
@@ -252,6 +289,8 @@ class LDAPManager:
                         )
                         time.sleep(self.performance_config.retry_delay)
 
+                except KerberosLoginError:
+                    raise
                 except Exception as e:
                     logger.error(f"Unexpected error during connection attempt {attempt + 1}: {e}")
                     first_error = first_error or e
@@ -271,6 +310,52 @@ class LDAPManager:
 
             logger.error(error_msg)
             raise LDAPException(error_msg)
+
+    def _kerberos_credentials(self) -> Any:
+        """A new Kerberos TGT for the configured login, from its password, held in memory only.
+
+        Nothing is written to the user's ticket cache, and every connection gets a fresh
+        ticket, so the 4-hour non-renewable TGT of Protected Users never expires in use.
+        """
+        gssapi = _import_gssapi()
+        principal = self.ad_config.kerberos_principal()
+        if self.ad_config.password is None:
+            raise KerberosLoginError(
+                f"auth 'kerberos' needs the password of {principal} in active_directory.password"
+            )
+        name = gssapi.Name(principal, gssapi.NameType.kerberos_principal)
+        try:
+            result = gssapi.raw.acquire_cred_with_password(
+                name, self.ad_config.password.get_secret_value().encode(), usage="initiate"
+            )
+        except gssapi.exceptions.GSSError as e:
+            raise KerberosLoginError(
+                f"Kerberos login for {principal} failed: {redact(str(e))}"
+            ) from e
+        # Raw credentials on purpose: wrapping them in gssapi.Credentials hands the handle to
+        # the wrapper, which releases it when dropped.
+        return result.creds
+
+    def _kerberos_bind(self, server: Server, credentials: Any) -> Connection:
+        """Open ``server`` and bind with Kerberos (SASL GSSAPI) using ``credentials``.
+
+        The service ticket must name the DC itself. Behind a load balancer the server name
+        is not that DC, so the rootDSE of this same connection says which DC it reached.
+        """
+        connection = Connection(
+            server,
+            authentication=ldap3.SASL,
+            sasl_mechanism=ldap3.KERBEROS,
+            receive_timeout=self.ad_config.receive_timeout,
+            check_names=not self.ad_config.skip_schema,
+            raise_exceptions=True,
+        )
+        connection.open()
+        connection.search("", "(objectClass=*)", BASE, attributes=["dnsHostName"])
+        target = str(connection.entries[0].dnsHostName) if connection.entries else ""
+        connection.sasl_credentials = (target or server.host, None, credentials)
+        connection.bind()
+        return connection
 
     def is_secure_channel(self) -> bool:
         """True only if the live connection is LDAPS (or completed StartTLS) AND the server
@@ -658,7 +743,11 @@ class LDAPManager:
                 "port": connection.server.port,
                 "ssl": connection.server.ssl,
                 "bound": connection.bound,
-                "user": connection.user,
+                "user": (
+                    self.ad_config.kerberos_principal()
+                    if self.ad_config.auth == "kerberos"
+                    else connection.user
+                ),
             }
 
             server_info["search_test"] = search_error is None

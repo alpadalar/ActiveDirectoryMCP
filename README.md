@@ -457,6 +457,50 @@ variables `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`, or `az
 use. Grant the identity permission to read secrets only. `username_secret_name` is optional; without
 it the `bind_dn` from the config file is used.
 
+### Kerberos login
+
+Members of the Protected Users group cannot use a simple LDAP bind. Set `auth` to `kerberos` and
+keep the login and password in the config as before: the server gets a Kerberos ticket from the
+password, keeps it in memory only and binds with SASL GSSAPI over LDAPS, with channel binding.
+
+```json
+{
+    "active_directory": {
+        "server": "ldaps://dc01.example.com",
+        "domain": "example.com",
+        "base_dn": "DC=example,DC=com",
+        "auth": "kerberos",
+        "bind_dn": "admin@EXAMPLE.COM",
+        "password": "${AD_PASSWORD}"
+    }
+}
+```
+
+- `bind_dn` is a login, not a DN: `user@REALM`, `DOMAIN\user` or `user`; without a realm the
+  upper-cased `domain` is used. Every server URL must use `ldaps://`.
+- Every new connection gets a new ticket, so the 4-hour non-renewable ticket of Protected Users
+  does not expire in use, and the user's own ticket cache is never read or written.
+- A refused password is reported at once and never retried, so a wrong password cannot lock the
+  account.
+- The server name may be a load balancer: the ticket is requested for the domain controller named
+  in the rootDSE of the same connection.
+
+It needs the `gssapi` package (`uv pip install gssapi`); the KDC is found through the DNS SRV
+records of the realm. On macOS the `gssapi` wheel uses Apple's GSS.framework, whose channel
+bindings Active Directory rejects (`AcceptSecurityContext error, data 57`), so the server refuses
+it. Build `gssapi` against MIT Kerberos from Homebrew instead:
+
+```bash
+brew install krb5
+K=$(brew --prefix krb5)
+PATH="$K/bin:$PATH" GSSAPI_MAIN_LIB="$K/lib/libgssapi_krb5.dylib" \
+  GSSAPI_LINKER_ARGS="$("$K/bin/krb5-config" --libs gssapi)" \
+  GSSAPI_COMPILER_ARGS="$("$K/bin/krb5-config" --cflags gssapi)" \
+  uv pip install --reinstall --no-binary gssapi --no-cache gssapi
+```
+
+`uv sync` without `--inexact` removes the package again; repeat the command after it.
+
 ### Default organizational units
 
 `organizational_units` sets where `create_computer` and `create_group` place objects when no `ou`

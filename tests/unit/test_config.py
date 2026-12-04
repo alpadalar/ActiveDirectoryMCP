@@ -755,3 +755,39 @@ def test_ca_cert_file_expands_home(tmp_path, monkeypatch):
 def test_missing_ca_cert_file_fails_at_startup(tmp_path):
     with pytest.raises(ValueError, match="CA certificate file not found: .*missing.pem"):
         load_config(_write(tmp_path, security={"ca_cert_file": "missing.pem"}))
+
+
+@pytest.mark.parametrize(
+    ("login", "principal"),
+    [
+        ("svc@OTHER.REALM", "svc@OTHER.REALM"),
+        ("TEST\\svc", "svc@TEST.LOCAL"),
+        ("svc", "svc@TEST.LOCAL"),
+    ],
+)
+def test_kerberos_principal_from_login(login, principal):
+    ad = ActiveDirectoryConfig(**{**_AD, "bind_dn": login, "auth": "kerberos"})
+    assert ad.kerberos_principal() == principal
+
+
+def test_kerberos_refuses_a_distinguished_name():
+    with pytest.raises(ValueError, match="not a distinguished name"):
+        ActiveDirectoryConfig(**{**_AD, "auth": "kerberos"})
+
+
+@pytest.mark.parametrize(
+    "servers",
+    [
+        {"server": "ldap://dc.test.local"},
+        {"server_pool": ["ldaps://dc2.test.local", "ldap://dc3.test.local"]},
+    ],
+)
+def test_kerberos_needs_ldaps(servers):
+    with pytest.raises(ValueError, match="must use ldaps://"):
+        ActiveDirectoryConfig(**{**_AD, "bind_dn": "svc", "auth": "kerberos", **servers})
+
+
+def test_simple_auth_is_the_default_and_keeps_dn_logins():
+    ad = ActiveDirectoryConfig(**_AD)
+    assert ad.auth == "simple"
+    assert ad.bind_dn == "CN=svc,DC=test,DC=local"

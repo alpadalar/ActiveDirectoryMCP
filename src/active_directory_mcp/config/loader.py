@@ -343,7 +343,9 @@ def validate_config(config: Config) -> None:
             logger.warning(f"OU {ou} is not under base DN {config.active_directory.base_dn}")
 
     # Validate bind DN
-    if not config.active_directory.bind_dn.lower().endswith(base_dn):
+    if config.active_directory.auth == "simple" and not (
+        config.active_directory.bind_dn.lower().endswith(base_dn)
+    ):
         logger.warning(f"Bind DN {config.active_directory.bind_dn} is not under base DN")
 
     # Check SSL configuration

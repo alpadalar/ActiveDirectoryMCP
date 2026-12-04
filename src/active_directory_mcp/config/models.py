@@ -2,7 +2,7 @@
 
 import os
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -29,6 +29,15 @@ class ActiveDirectoryConfig(BaseModel):
             "Service account password. Leave unset and configure 'key_vault' "
             "(recommended) to retrieve it securely from Azure Key Vault instead "
             "of storing it in plaintext."
+        ),
+    )
+    auth: Literal["simple", "kerberos"] = Field(
+        default="simple",
+        description=(
+            "How to bind: 'simple' sends bind_dn and password; 'kerberos' gets a Kerberos "
+            "ticket from the same password and binds with SASL GSSAPI (needed for members "
+            "of Protected Users). Kerberos needs ldaps:// servers and bind_dn as "
+            "user@REALM, DOMAIN\\user or user."
         ),
     )
     timeout: int = Field(default=30, description="Connection timeout in seconds")
@@ -66,6 +75,30 @@ class ActiveDirectoryConfig(BaseModel):
         if not v.startswith(("ldap://", "ldaps://")):
             raise ValueError("Server must start with ldap:// or ldaps://")
         return v
+
+    @model_validator(mode="after")
+    def validate_kerberos(self) -> "ActiveDirectoryConfig":
+        """Kerberos needs a principal, not a DN, and TLS for channel binding."""
+        if self.auth != "kerberos":
+            return self
+        if "=" in self.bind_dn:
+            raise ValueError(
+                "With auth 'kerberos', bind_dn must be a login (user@REALM, DOMAIN\\user or "
+                "user), not a distinguished name"
+            )
+        for url in [self.server, *(self.server_pool or [])]:
+            if not url.startswith("ldaps://"):
+                raise ValueError(f"With auth 'kerberos', servers must use ldaps://: {url}")
+        return self
+
+    def kerberos_principal(self) -> str:
+        """The Kerberos principal for bind_dn; the realm defaults to the upper-cased domain."""
+        login = self.bind_dn.strip()
+        if "@" in login:
+            return login
+        if "\\" in login:
+            login = login.split("\\", 1)[1]
+        return f"{login}@{self.domain.upper()}"
 
 
 class OrganizationalUnitsConfig(BaseModel):
