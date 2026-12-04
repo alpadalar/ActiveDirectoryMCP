@@ -564,3 +564,125 @@ class TestLostConnection:
         assert info["connected"] is True
         assert info["search_test"] is True
         assert manager._connection is fresh
+
+
+class _GSSError(Exception):
+    pass
+
+
+@pytest.fixture
+def gssapi_fake():
+    """A stand-in for the gssapi package; every password login returns new credentials."""
+    fake = MagicMock()
+    fake.exceptions.GSSError = _GSSError
+    fake.raw.acquire_cred_with_password.side_effect = lambda name, pw, usage: MagicMock(
+        creds=object()
+    )
+    with patch.object(lm, "_import_gssapi", return_value=fake):
+        yield fake
+
+
+@pytest.fixture
+def kerberos_manager(make_manager, ad_settings, gssapi_fake):
+    ad = ad_settings.model_copy(update={"auth": "kerberos", "bind_dn": "svc@TEST.LOCAL"})
+    return make_manager(ad=ad)
+
+
+def _rootdse(conn, host="DC07.test.local"):
+    conn.entries = [MagicMock(dnsHostName=host)] if host else []
+
+
+class TestKerberos:
+    def test_binds_with_gssapi_to_the_dc_named_by_the_rootdse(
+        self, kerberos_manager, ldap3_seam, gssapi_fake
+    ):
+        _, conn_cls = ldap3_seam
+        conn = conn_cls.return_value
+        _rootdse(conn)
+        assert kerberos_manager.connect() is conn
+
+        kwargs = conn_cls.call_args.kwargs
+        assert kwargs["authentication"] == lm.ldap3.SASL
+        assert kwargs["sasl_mechanism"] == lm.ldap3.KERBEROS
+        # A user makes ldap3 look for a ticket cache instead of the credentials given.
+        assert "user" not in kwargs and "password" not in kwargs
+        conn.open.assert_called_once()
+        assert conn.search.call_args.args[0] == ""
+        creds = gssapi_fake.raw.acquire_cred_with_password.call_args
+        assert creds.args[1] == b"dummy-password" and creds.kwargs == {"usage": "initiate"}
+        gssapi_fake.Name.assert_called_once_with(
+            "svc@TEST.LOCAL", gssapi_fake.NameType.kerberos_principal
+        )
+        target, authz, raw = conn.sasl_credentials
+        assert (target, authz) == ("DC07.test.local", None)
+        assert raw is not None
+        conn.bind.assert_called_once()
+
+    def test_target_falls_back_to_the_server_without_a_rootdse_name(
+        self, kerberos_manager, ldap3_seam
+    ):
+        _, conn_cls = ldap3_seam
+        _rootdse(conn_cls.return_value, host=None)
+        kerberos_manager.connect()
+        assert conn_cls.return_value.sasl_credentials[0] == "ldaps://dc.test.local"
+
+    def test_each_bind_attempt_gets_its_own_credentials(
+        self, kerberos_manager, ldap3_seam, gssapi_fake
+    ):
+        _, conn_cls = ldap3_seam
+        broken, good = MagicMock(), MagicMock()
+        broken.open.side_effect = LDAPSocketOpenError("dc down")
+        _rootdse(good)
+        conn_cls.side_effect = [broken, good]
+        with patch.object(lm.time, "sleep"):
+            assert kerberos_manager.connect() is good
+        assert gssapi_fake.raw.acquire_cred_with_password.call_count == 2
+
+    def test_refused_login_is_not_retried(self, kerberos_manager, ldap3_seam, gssapi_fake):
+        _, conn_cls = ldap3_seam
+        gssapi_fake.raw.acquire_cred_with_password.side_effect = _GSSError(
+            "Preauthentication failed"
+        )
+        with patch.object(lm.time, "sleep") as sleep:
+            with pytest.raises(lm.KerberosLoginError, match="svc@TEST.LOCAL failed") as exc:
+                kerberos_manager.connect()
+        assert "dummy-password" not in str(exc.value)
+        assert gssapi_fake.raw.acquire_cred_with_password.call_count == 1
+        conn_cls.assert_not_called()
+        sleep.assert_not_called()
+
+    def test_missing_password_is_refused(self, make_manager, ad_settings, gssapi_fake):
+        ad = ad_settings.model_copy(update={"auth": "kerberos", "bind_dn": "svc", "password": None})
+        with pytest.raises(lm.KerberosLoginError, match="needs the password of svc@TEST.LOCAL"):
+            make_manager(ad=ad).connect()
+        gssapi_fake.raw.acquire_cred_with_password.assert_not_called()
+
+    def test_test_connection_reports_the_principal(self, kerberos_manager, ldap3_seam):
+        _, conn_cls = ldap3_seam
+        _rootdse(conn_cls.return_value)
+        assert kerberos_manager.test_connection()["user"] == "svc@TEST.LOCAL"
+
+
+class TestImportGssapi:
+    def test_apple_gss_framework_build_is_refused(self):
+        apple = MagicMock()
+        del apple.raw.acquire_cred_from
+        with (
+            patch.object(lm.importlib, "import_module", return_value=apple),
+            patch.object(lm.sys, "platform", "darwin"),
+        ):
+            with pytest.raises(LDAPException, match="GSS.framework"):
+                lm._import_gssapi()
+
+    def test_mit_build_is_accepted(self):
+        mit = MagicMock()
+        with (
+            patch.object(lm.importlib, "import_module", return_value=mit),
+            patch.object(lm.sys, "platform", "darwin"),
+        ):
+            assert lm._import_gssapi() is mit
+
+    def test_missing_package_is_explained(self):
+        with patch.object(lm.importlib, "import_module", side_effect=ImportError("gssapi")):
+            with pytest.raises(LDAPException, match="needs the 'gssapi' package"):
+                lm._import_gssapi()

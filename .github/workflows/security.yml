@@ -29,7 +29,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies from uv.lock
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-extras --no-extra kerberos
 
       - name: bandit (medium severity and above, gating)
         run: uv run bandit -c pyproject.toml -r src -ll
@@ -45,7 +45,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies from uv.lock
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-extras --no-extra kerberos
 
       # uv venvs ship without pip; the pip-audit action's virtualenv mode needs it.
       - name: Install pip into the venv

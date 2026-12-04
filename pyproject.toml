@@ -42,6 +42,11 @@ azure = [
     "azure-identity>=1.15.0,<2.0.0",
     "azure-keyvault-secrets>=4.7.0,<5.0.0",
 ]
+# Kerberos login (auth "kerberos"). No Linux wheels: building it needs the krb5 headers, so CI
+# leaves it out; on macOS build it against MIT Kerberos (see README).
+kerberos = [
+    "gssapi>=1.8,<2",
+]
 dev = [
     "pytest>=9.1",
     "pytest-asyncio>=1.4",

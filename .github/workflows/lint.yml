@@ -28,7 +28,7 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies from uv.lock
-        run: uv sync --locked --all-extras
+        run: uv sync --locked --all-extras --no-extra kerberos
 
       - name: ruff check
         run: uv run ruff check .

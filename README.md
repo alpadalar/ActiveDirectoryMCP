@@ -457,6 +457,54 @@ variables `AZURE_TENANT_ID`, `AZURE_CLIENT_ID` and `AZURE_CLIENT_SECRET`, or `az
 use. Grant the identity permission to read secrets only. `username_secret_name` is optional; without
 it the `bind_dn` from the config file is used.
 
+### Kerberos login
+
+Members of the Protected Users group cannot use a simple LDAP bind. Set `auth` to `kerberos` and
+keep the login and password in the config as before: the server gets a Kerberos ticket from the
+password, keeps it in memory only and binds with SASL GSSAPI over LDAPS, with channel binding.
+
+```json
+{
+    "active_directory": {
+        "server": "ldaps://dc01.example.com",
+        "domain": "example.com",
+        "base_dn": "DC=example,DC=com",
+        "auth": "kerberos",
+        "bind_dn": "admin@EXAMPLE.COM",
+        "password": "${AD_PASSWORD}"
+    }
+}
+```
+
+- `bind_dn` is a login, not a DN: `user@REALM`, `DOMAIN\user` or `user`; without a realm the
+  upper-cased `domain` is used. Every server URL must use `ldaps://`.
+- Every new connection gets a new ticket, so the 4-hour non-renewable ticket of Protected Users
+  does not expire in use, and the user's own ticket cache is never read or written.
+- A refused password is reported at once and never retried, so a wrong password cannot lock the
+  account.
+- The server name may be a load balancer: the ticket is requested for the domain controller named
+  in the rootDSE of the same connection.
+
+It needs the `gssapi` package from the `kerberos` extra (`uv sync --locked --extra kerberos`); the
+KDC is found through the DNS SRV records of the realm. On Linux it is built from source and needs
+the Kerberos headers (`libkrb5-dev` or `krb5-devel`).
+
+On macOS the `gssapi` wheel uses Apple's GSS.framework, whose channel bindings Active Directory
+rejects (`AcceptSecurityContext error, data 57`), so the server refuses it. Tell uv once to build
+`gssapi` against MIT Kerberos from Homebrew (`brew install krb5`), in `~/.config/uv/uv.toml`; every
+later `uv sync` then keeps that build:
+
+```toml
+no-binary-package = ["gssapi"]
+
+[extra-build-variables]
+gssapi = { PATH = "/opt/homebrew/opt/krb5/bin:/usr/bin:/bin", GSSAPI_MAIN_LIB = "/opt/homebrew/opt/krb5/lib/libgssapi_krb5.dylib", GSSAPI_LINKER_ARGS = "-L/opt/homebrew/opt/krb5/lib -lgssapi_krb5 -lkrb5 -lk5crypto -lcom_err", GSSAPI_COMPILER_ARGS = "-I/opt/homebrew/opt/krb5/include" }
+```
+
+On an Intel Mac Homebrew lives in `/usr/local` instead of `/opt/homebrew`; `krb5-config --libs
+gssapi` and `krb5-config --cflags gssapi` print the exact flags. If `gssapi` was installed before,
+run `uv sync --locked --extra kerberos --reinstall-package gssapi` once.
+
 ### Default organizational units
 
 `organizational_units` sets where `create_computer` and `create_group` place objects when no `ou`
