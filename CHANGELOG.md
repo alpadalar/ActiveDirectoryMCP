@@ -56,8 +56,8 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
   with `"auth": "kerberos"` the server gets a ticket from the configured login and password,
   holds it in memory and binds with SASL GSSAPI over LDAPS with channel binding. A new ticket is
   taken for every connection, the domain controller behind a load balancer is found through the
-  rootDSE, and a refused password is not retried. Needs the `gssapi` package; on macOS it must be
-  built against MIT Kerberos (see README).
+  rootDSE, and a refused password is not retried. Needs the new `kerberos` extra (`gssapi`); on
+  macOS it must be built against MIT Kerberos (see README).
 - New write tool `move_object`: move a user, group, computer or contact to another OU, for
   example a new computer from the default `Computers` container into its OU. Until now only
   whole OUs could be moved (`move_organizational_unit`). Both DNs are confined to `base_dn`

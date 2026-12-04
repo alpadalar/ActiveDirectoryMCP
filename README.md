@@ -485,21 +485,25 @@ password, keeps it in memory only and binds with SASL GSSAPI over LDAPS, with ch
 - The server name may be a load balancer: the ticket is requested for the domain controller named
   in the rootDSE of the same connection.
 
-It needs the `gssapi` package (`uv pip install gssapi`); the KDC is found through the DNS SRV
-records of the realm. On macOS the `gssapi` wheel uses Apple's GSS.framework, whose channel
-bindings Active Directory rejects (`AcceptSecurityContext error, data 57`), so the server refuses
-it. Build `gssapi` against MIT Kerberos from Homebrew instead:
+It needs the `gssapi` package from the `kerberos` extra (`uv sync --locked --extra kerberos`); the
+KDC is found through the DNS SRV records of the realm. On Linux it is built from source and needs
+the Kerberos headers (`libkrb5-dev` or `krb5-devel`).
 
-```bash
-brew install krb5
-K=$(brew --prefix krb5)
-PATH="$K/bin:$PATH" GSSAPI_MAIN_LIB="$K/lib/libgssapi_krb5.dylib" \
-  GSSAPI_LINKER_ARGS="$("$K/bin/krb5-config" --libs gssapi)" \
-  GSSAPI_COMPILER_ARGS="$("$K/bin/krb5-config" --cflags gssapi)" \
-  uv pip install --reinstall --no-binary gssapi --no-cache gssapi
+On macOS the `gssapi` wheel uses Apple's GSS.framework, whose channel bindings Active Directory
+rejects (`AcceptSecurityContext error, data 57`), so the server refuses it. Tell uv once to build
+`gssapi` against MIT Kerberos from Homebrew (`brew install krb5`), in `~/.config/uv/uv.toml`; every
+later `uv sync` then keeps that build:
+
+```toml
+no-binary-package = ["gssapi"]
+
+[extra-build-variables]
+gssapi = { PATH = "/opt/homebrew/opt/krb5/bin:/usr/bin:/bin", GSSAPI_MAIN_LIB = "/opt/homebrew/opt/krb5/lib/libgssapi_krb5.dylib", GSSAPI_LINKER_ARGS = "-L/opt/homebrew/opt/krb5/lib -lgssapi_krb5 -lkrb5 -lk5crypto -lcom_err", GSSAPI_COMPILER_ARGS = "-I/opt/homebrew/opt/krb5/include" }
 ```
 
-`uv sync` without `--inexact` removes the package again; repeat the command after it.
+On an Intel Mac Homebrew lives in `/usr/local` instead of `/opt/homebrew`; `krb5-config --libs
+gssapi` and `krb5-config --cflags gssapi` print the exact flags. If `gssapi` was installed before,
+run `uv sync --locked --extra kerberos --reinstall-package gssapi` once.
 
 ### Default organizational units
 

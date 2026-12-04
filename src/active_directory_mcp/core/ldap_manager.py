@@ -76,7 +76,7 @@ def _import_gssapi() -> Any:
         gssapi = importlib.import_module("gssapi")
     except ImportError as e:
         raise LDAPException(
-            "auth 'kerberos' needs the 'gssapi' package (pip install gssapi)"
+            "auth 'kerberos' needs the 'gssapi' package (the 'kerberos' extra)"
         ) from e
     # Apple's GSS.framework lacks the MIT credential-store extension, and AD rejects the
     # channel bindings it sends ("AcceptSecurityContext error, data 57").
