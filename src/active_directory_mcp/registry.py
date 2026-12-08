@@ -22,7 +22,7 @@ from mcp import types
 from mcp.types import TextContent as Content
 
 from .audit import AuditLogger
-from .policy import RISK_CLASSIFICATION, Risk, ToolPolicy, guard
+from .policy import IDEMPOTENCY, RISK_CLASSIFICATION, Risk, ToolPolicy, guard
 from .redaction import redact
 from .tools.definitions import (
     MULTI_DOMAIN_TOOL_DESCRIPTIONS,
@@ -57,15 +57,19 @@ class ToolContext:
 
 
 def tool_annotations(name: str) -> types.ToolAnnotations:
-    """MCP behaviour hints derived from the tool's risk class (unknown tools count as destructive).
+    """All four MCP behaviour hints, as booleans, from the tool's risk class and idempotency.
 
-    Clients may use them to group tools and to ask before a call; the server-side
+    Unknown tools count as destructive and not idempotent. ``openWorldHint`` is False
+    for every tool: the server only talks to the configured domain controllers.
+    Clients may use the hints to group tools and to ask before a call; the server-side
     policy gate stays the enforcement point.
     """
     risk = RISK_CLASSIFICATION.get(name, Risk.DESTRUCTIVE)
     return types.ToolAnnotations(
         readOnlyHint=risk is Risk.READ,
         destructiveHint=risk is Risk.DESTRUCTIVE,
+        idempotentHint=risk is Risk.READ or IDEMPOTENCY.get(name, False),
+        openWorldHint=False,
     )
 
 

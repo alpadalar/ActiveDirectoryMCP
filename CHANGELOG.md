@@ -65,10 +65,14 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 - Audit trail: every write and destructive tool call is recorded as one JSON line
   (timestamp, tool, risk, target, outcome, redacted arguments) in the file set by the new
   `security.audit_log_path` option (opened in append mode, mode `0600`; passwords are never stored).
-- MCP tool annotations on both transports, derived from `RISK_CLASSIFICATION`: read tools
-  set `readOnlyHint: true`, destructive tools `destructiveHint: true`, write tools neither
-  (unclassified tools are advertised as destructive). The input schemas and the golden
-  snapshots are unchanged.
+- MCP tool annotations on both transports, all four hints set as booleans on every tool.
+  From `RISK_CLASSIFICATION`: read tools set `readOnlyHint: true`, destructive tools
+  `destructiveHint: true`, write tools neither. `idempotentHint` is true for read tools and,
+  per the new `IDEMPOTENCY` table, for write and destructive tools that a repeated call
+  changes no further; the `create_*` tools and the two password resets set it false.
+  `openWorldHint` is false for every tool (only the configured domain controllers are
+  contacted). Unclassified tools are advertised as destructive and not idempotent. The
+  input schemas and the golden snapshots are unchanged.
 - Three new read-only tools: `get_nested_group_members` (transitive membership through one
   server-side chain query), `get_rootdse_info` (allow-listed rootDSE attributes) and
   `get_tls_posture` (configured TLS settings, live channel ldaps/starttls/plaintext, TLS

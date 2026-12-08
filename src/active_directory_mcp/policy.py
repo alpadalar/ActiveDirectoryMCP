@@ -92,6 +92,34 @@ RISK_CLASSIFICATION: Dict[str, Risk] = {
     **{name: Risk.DESTRUCTIVE for name in _DESTRUCTIVE},
 }
 
+# MCP idempotentHint for every write and destructive tool: True when repeating a call
+# with the same arguments has no additional effect. Read tools are always idempotent;
+# unknown tools are advertised as not idempotent.
+IDEMPOTENCY: Dict[str, bool] = {
+    "create_user": False,
+    "modify_user": True,  # attributes are replaced, not added
+    "enable_user": True,  # userAccountControl is set to a fixed value
+    "disable_user": True,
+    "reset_user_password": False,  # random password when none is given; pwdLastSet rewritten
+    "create_group": False,
+    "modify_group": True,
+    "add_group_member": True,  # a repeat is refused as already a member
+    "remove_group_member": True,
+    "create_computer": False,
+    "modify_computer": True,
+    "enable_computer": True,
+    "disable_computer": True,
+    "reset_computer_password": False,  # always a new random password
+    "create_organizational_unit": False,
+    "modify_organizational_unit": True,
+    "move_organizational_unit": True,
+    "move_object": True,
+    "delete_user": True,
+    "delete_group": True,
+    "delete_computer": True,
+    "delete_organizational_unit": True,
+}
+
 
 @dataclass(frozen=True)
 class ToolPolicy:
