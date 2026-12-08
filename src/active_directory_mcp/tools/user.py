@@ -508,7 +508,7 @@ class UserTools(BaseTool):
         Returns:
             List of MCP content objects with result
         """
-        return self._set_user_account_control(username, 512, "enable")  # 512 = Normal account
+        return self._set_user_account_control(username, False, "enable")
 
     def disable_user(self, username: str) -> List[Content]:
         """
@@ -520,7 +520,7 @@ class UserTools(BaseTool):
         Returns:
             List of MCP content objects with result
         """
-        return self._set_user_account_control(username, 514, "disable")  # 514 = Disabled account
+        return self._set_user_account_control(username, True, "disable")
 
     def reset_password(
         self, username: str, new_password: Optional[str] = None, force_change: bool = True
@@ -687,17 +687,15 @@ class UserTools(BaseTool):
             return self._handle_ldap_error(e, "get_user_groups", username)
 
     def _set_user_account_control(
-        self, username: str, uac_value: int, operation: str
+        self, username: str, disable: bool, operation: str
     ) -> List[Content]:
-        """Set user account control value."""
+        """Set or clear ACCOUNTDISABLE, keeping every other userAccountControl flag."""
         try:
             # Find user DN
             user_results = self.ldap.search(
                 search_base=self.ldap.ad_config.base_dn,
                 search_filter=f"(&(objectClass={self.ldap.ad_config.user_object_class})(sAMAccountName={self._escape_ldap_filter(username)}))",
-                attributes=[
-                    "sAMAccountName"
-                ],  # DN is always returned separately, not as an attribute
+                attributes=["sAMAccountName", "userAccountControl"],
             )
 
             if not user_results:
@@ -711,6 +709,21 @@ class UserTools(BaseTool):
                 )
 
             user_dn = user_results[0]["dn"]
+            current = self._to_int(
+                self._get_attr_value(user_results[0]["attributes"], "userAccountControl")
+            )
+            if current is None:
+                # Writing a fixed value instead would drop flags such as NOT_DELEGATED.
+                return self._format_response(
+                    {
+                        "success": False,
+                        "error": f"userAccountControl of user '{username}' could not be read; "
+                        "nothing was changed",
+                        "username": username,
+                    },
+                    operation,
+                )
+            uac_value = current | 0x0002 if disable else current & ~0x0002  # ACCOUNTDISABLE
 
             # Modify userAccountControl
             success = self.ldap.modify(

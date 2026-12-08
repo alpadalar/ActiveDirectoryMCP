@@ -496,9 +496,7 @@ class ComputerTools(BaseTool):
         Returns:
             List of MCP content objects with result
         """
-        return self._set_computer_account_control(
-            computer_name, 4096, "enable"
-        )  # 4096 = Enabled workstation trust account
+        return self._set_computer_account_control(computer_name, False, "enable")
 
     def disable_computer(self, computer_name: str) -> List[Content]:
         """
@@ -510,9 +508,7 @@ class ComputerTools(BaseTool):
         Returns:
             List of MCP content objects with result
         """
-        return self._set_computer_account_control(
-            computer_name, 4098, "disable"
-        )  # 4098 = Disabled workstation trust account
+        return self._set_computer_account_control(computer_name, True, "disable")
 
     def reset_computer_password(self, computer_name: str) -> List[Content]:
         """
@@ -667,9 +663,9 @@ class ComputerTools(BaseTool):
             return self._handle_ldap_error(e, "get_stale_computers", self.ldap.ad_config.base_dn)
 
     def _set_computer_account_control(
-        self, computer_name: str, uac_value: int, operation: str
+        self, computer_name: str, disable: bool, operation: str
     ) -> List[Content]:
-        """Set computer account control value."""
+        """Set or clear ACCOUNTDISABLE, keeping every other userAccountControl flag."""
         try:
             # Normalize computer name
             if not computer_name.endswith("$"):
@@ -679,9 +675,7 @@ class ComputerTools(BaseTool):
             computer_results = self.ldap.search(
                 search_base=self.ldap.ad_config.base_dn,
                 search_filter=f"(&{self._computer_filter()}(sAMAccountName={self._escape_ldap_filter(computer_name)}))",
-                attributes=[
-                    "sAMAccountName"
-                ],  # DN is always returned separately, not as an attribute
+                attributes=["sAMAccountName", "userAccountControl"],
             )
 
             if not computer_results:
@@ -695,6 +689,21 @@ class ComputerTools(BaseTool):
                 )
 
             computer_dn = computer_results[0]["dn"]
+            current = self._to_int(
+                self._get_attr_value(computer_results[0]["attributes"], "userAccountControl")
+            )
+            if current is None:
+                # A fixed value would turn a server or DC account into a workstation one.
+                return self._format_response(
+                    {
+                        "success": False,
+                        "error": f"userAccountControl of computer '{computer_name}' could not "
+                        "be read; nothing was changed",
+                        "computer_name": computer_name,
+                    },
+                    operation,
+                )
+            uac_value = current | 0x0002 if disable else current & ~0x0002  # ACCOUNTDISABLE
 
             # Modify userAccountControl
             success = self.ldap.modify(
