@@ -158,6 +158,10 @@
       "params": {
         "computer_name": {
           "type": "string"
+        },
+        "force": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [

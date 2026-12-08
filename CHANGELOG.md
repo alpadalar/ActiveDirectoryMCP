@@ -218,6 +218,11 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Fixed
 
+- `delete_computer` handles computers that have child objects (BitLocker recovery keys,
+  TPM information, RDP or Hyper-V service connection points). AD refused to delete them
+  with `notAllowedOnNonLeaf`. The tool now lists the child objects by class and deletes
+  nothing; the new optional `force=true` deletes them together with the computer through
+  the Tree Delete control. Calls without `force` keep their meaning.
 - `get_rootdse_info` works with a loaded schema (`skip_schema: false`, the default). It
   requested the rootDSE attributes by name, which ldap3 checks against the directory schema
   and rejected (`invalid attribute type defaultNamingContext`); it now requests `*` and still

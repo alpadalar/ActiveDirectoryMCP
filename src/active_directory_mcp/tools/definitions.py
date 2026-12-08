@@ -221,8 +221,14 @@ DELETE_COMPUTER_DESC = """Delete a computer object from Active Directory.
 
 Permanently removes computer account and trust relationship.
 
+A computer with child objects (BitLocker recovery keys, TPM information, RDP or
+Hyper-V service connection points) is refused and its child objects are listed by
+class. force=True deletes them together with the computer; BitLocker recovery keys
+are lost with it.
+
 Example:
 - delete_computer(computer_name="OLD-DESKTOP")
+- delete_computer(computer_name="OLD-DESKTOP", force=True)
 
 Cleans up stale computer accounts."""
 
@@ -758,7 +764,13 @@ TOOL_INPUT_SCHEMAS: Dict[str, Dict[str, Any]] = {
     "delete_computer": {
         "type": "object",
         "properties": {
-            "computer_name": {"type": "string", "description": "Computer name to delete"}
+            "computer_name": {"type": "string", "description": "Computer name to delete"},
+            "force": {
+                "type": "boolean",
+                "description": "Also delete the computer's child objects "
+                "(BitLocker recovery keys included)",
+                "default": False,
+            },
         },
         "required": ["computer_name"],
     },

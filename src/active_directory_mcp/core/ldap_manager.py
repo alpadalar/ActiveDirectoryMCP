@@ -29,6 +29,9 @@ from ..redaction import redact
 
 _T = TypeVar("_T")
 
+# LDAP_SERVER_TREE_DELETE_OID: AD deletes the entry together with its whole subtree.
+TREE_DELETE_OID = "1.2.840.113556.1.4.805"
+
 _SCOPE_BY_INT: Dict[int, Literal["BASE", "LEVEL", "SUBTREE"]] = {
     0: BASE,
     1: LEVEL,
@@ -558,12 +561,13 @@ class LDAPManager:
             self._discard_lost_connection(connection, e)
             raise
 
-    def delete(self, dn: str) -> bool:
+    def delete(self, dn: str, tree: bool = False) -> bool:
         """
         Delete LDAP entry.
 
         Args:
             dn: Distinguished name of entry to delete
+            tree: Also delete everything under the entry (AD Tree Delete control)
 
         Returns:
             True if successful
@@ -576,7 +580,10 @@ class LDAPManager:
         try:
             logger.debug(f"Deleting entry: {dn}")
 
-            success = connection.delete(dn)
+            if tree:
+                success = connection.delete(dn, controls=[(TREE_DELETE_OID, True, None)])
+            else:
+                success = connection.delete(dn)
 
             if success:
                 logger.info(f"Successfully deleted entry: {dn}")

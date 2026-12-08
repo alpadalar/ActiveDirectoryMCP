@@ -188,7 +188,7 @@ DELEGATION = [
         "modify_computer",
         ("c", {}),
     ),
-    ("delete_computer", {"computer_name": "c"}, "computer_tools", "delete_computer", ("c",)),
+    ("delete_computer", {"computer_name": "c"}, "computer_tools", "delete_computer", ("c", False)),
     ("enable_computer", {"computer_name": "c"}, "computer_tools", "enable_computer", ("c",)),
     ("disable_computer", {"computer_name": "c"}, "computer_tools", "disable_computer", ("c",)),
     (

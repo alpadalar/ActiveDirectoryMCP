@@ -259,7 +259,42 @@ def test_delete_computer_success(computer_tools, mock_ldap_manager):
     mock_ldap_manager.search.return_value = [ldap_entry(WS_DN)]
     data = parse_response(computer_tools.delete_computer("WS01"))
     assert data["success"] is True
-    mock_ldap_manager.delete.assert_called_once_with(WS_DN)
+    mock_ldap_manager.delete.assert_called_once_with(WS_DN, tree=False)
+
+
+BITLOCKER_DN = "CN=2026-01-01T00:00:00-00:00{0000},CN=WS01,CN=Computers,DC=test,DC=local"
+RDP_DN = "CN=TermServLicensing,CN=WS01,CN=Computers,DC=test,DC=local"
+
+
+def _with_children(mock_ldap_manager):
+    computer = ldap_entry(WS_DN, objectClass=["top", "computer"])
+    mock_ldap_manager.search.side_effect = [
+        [computer],
+        [
+            computer,
+            ldap_entry(BITLOCKER_DN, objectClass=["top", "msFVE-RecoveryInformation"]),
+            ldap_entry(RDP_DN, objectClass=["top", "serviceConnectionPoint"]),
+        ],
+    ]
+
+
+def test_delete_computer_with_children_is_refused_without_force(computer_tools, mock_ldap_manager):
+    _with_children(mock_ldap_manager)
+    data = parse_response(computer_tools.delete_computer("WS01"))
+    assert data["success"] is False
+    assert data["child_count"] == 2
+    assert data["child_classes"] == {"msFVE-RecoveryInformation": 1, "serviceConnectionPoint": 1}
+    mock_ldap_manager.delete.assert_not_called()
+
+
+def test_delete_computer_with_children_and_force_deletes_the_subtree(
+    computer_tools, mock_ldap_manager
+):
+    _with_children(mock_ldap_manager)
+    data = parse_response(computer_tools.delete_computer("WS01", force=True))
+    assert data["success"] is True
+    assert data["deleted_child_count"] == 2
+    mock_ldap_manager.delete.assert_called_once_with(WS_DN, tree=True)
 
 
 def test_delete_computer_not_found(computer_tools, mock_ldap_manager):

@@ -364,7 +364,7 @@ remain what is enforced.
 | `enable_computer` | write | Enable a computer account |
 | `disable_computer` | write | Disable a computer account |
 | `reset_computer_password` | write | Reset a computer account password (returned in the response) |
-| `delete_computer` | destructive | Delete a computer object |
+| `delete_computer` | destructive | Delete a computer object (with its child objects, e.g. BitLocker keys, when `force` is set) |
 
 ### Organizational units
 
