@@ -273,19 +273,44 @@ def test_delete_computer_failure(computer_tools, mock_ldap_manager):
     assert parse_response(computer_tools.delete_computer("WS01"))["success"] is False
 
 
-@pytest.mark.parametrize("method,uac", [("enable_computer", 4096), ("disable_computer", 4098)])
-def test_enable_disable_computer_success(computer_tools, mock_ldap_manager, method, uac):
-    mock_ldap_manager.search.return_value = [ldap_entry(WS_DN)]
+@pytest.mark.parametrize(
+    "method,current,uac",
+    [
+        ("enable_computer", 4098, 4096),
+        ("disable_computer", 4096, 4098),
+        # A member server or DC keeps its account type; TRUSTED_FOR_DELEGATION survives.
+        ("disable_computer", 0x82000, 0x82002),
+        ("enable_computer", 0x82002, 0x82000),
+        # RODC: PARTIAL_SECRETS_ACCOUNT | WORKSTATION_TRUST_ACCOUNT.
+        ("disable_computer", 0x04001000, 0x04001002),
+    ],
+)
+def test_enable_disable_computer_changes_only_the_disabled_flag(
+    computer_tools, mock_ldap_manager, method, current, uac
+):
+    mock_ldap_manager.search.return_value = [ldap_entry(WS_DN, userAccountControl=current)]
     data = parse_response(getattr(computer_tools, method)("WS01"))
     assert data["success"] is True
     assert data["userAccountControl"] == uac
     assert mock_ldap_manager.modify.call_args.args[1]["userAccountControl"][0][1] == [uac]
+    assert "userAccountControl" in mock_ldap_manager.search.call_args.kwargs["attributes"]
+
+
+@pytest.mark.parametrize("method", ["enable_computer", "disable_computer"])
+def test_enable_disable_computer_refuses_unreadable_flags(
+    computer_tools, mock_ldap_manager, method
+):
+    mock_ldap_manager.search.return_value = [ldap_entry(WS_DN)]
+    data = parse_response(getattr(computer_tools, method)("WS01"))
+    assert data["success"] is False
+    assert "could not be read" in data["error"]
+    mock_ldap_manager.modify.assert_not_called()
 
 
 @pytest.mark.parametrize("method", ["enable_computer", "disable_computer"])
 def test_enable_disable_computer_not_found_and_failure(computer_tools, mock_ldap_manager, method):
     assert parse_response(getattr(computer_tools, method)("ghost"))["success"] is False
-    mock_ldap_manager.search.return_value = [ldap_entry(WS_DN)]
+    mock_ldap_manager.search.return_value = [ldap_entry(WS_DN, userAccountControl=4096)]
     mock_ldap_manager.modify.side_effect = Exception("x")
     assert parse_response(getattr(computer_tools, method)("WS01"))["success"] is False
 

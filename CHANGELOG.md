@@ -218,6 +218,12 @@ See [SECURITY.md](SECURITY.md) for the security model behind these defaults.
 
 ### Fixed
 
+- `enable_user`, `disable_user`, `enable_computer` and `disable_computer` change only the
+  `ACCOUNTDISABLE` flag. They wrote a fixed `userAccountControl` (512/514, 4096/4098), which
+  dropped every other flag: "account is sensitive and cannot be delegated", "smart card
+  required", "password never expires", trusted for delegation, and the account type of a
+  member server or domain controller, which became a workstation account. An account whose
+  `userAccountControl` cannot be read is left unchanged with an error.
 - `get_rootdse_info` works with a loaded schema (`skip_schema: false`, the default). It
   requested the rootDSE attributes by name, which ldap3 checks against the directory schema
   and rejected (`invalid attribute type defaultNamingContext`); it now requests `*` and still

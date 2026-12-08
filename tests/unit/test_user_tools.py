@@ -177,15 +177,44 @@ class TestDeleteUser:
 
 
 class TestEnableDisable:
-    @pytest.mark.parametrize("method,uac", [("enable_user", 512), ("disable_user", 514)])
-    def test_success(self, user_tools, mock_ldap_manager, method, uac):
-        _found(mock_ldap_manager)
+    @pytest.mark.parametrize(
+        "method,current,uac",
+        [
+            ("enable_user", 514, 512),
+            ("disable_user", 512, 514),
+            # NOT_DELEGATED, SMARTCARD_REQUIRED and DONT_EXPIRE_PASSWORD survive both ways.
+            ("enable_user", 0x150202, 0x150200),
+            ("disable_user", 0x150200, 0x150202),
+            # A repeat changes nothing.
+            ("enable_user", 512, 512),
+            ("disable_user", 514, 514),
+        ],
+    )
+    def test_only_the_disabled_flag_changes(
+        self, user_tools, mock_ldap_manager, method, current, uac
+    ):
+        _found(mock_ldap_manager, userAccountControl=current)
         data = parse_response(getattr(user_tools, method)("jdoe"))
         assert data["success"] is True
         assert data["userAccountControl"] == uac
         mock_ldap_manager.modify.assert_called_once_with(
             USER_DN, {"userAccountControl": [(MODIFY_REPLACE, [uac])]}
         )
+        assert "userAccountControl" in mock_ldap_manager.search.call_args.kwargs["attributes"]
+
+    @pytest.mark.parametrize("method", ["enable_user", "disable_user"])
+    @pytest.mark.parametrize("current", [None, "junk"])
+    def test_unreadable_flags_are_not_overwritten(
+        self, user_tools, mock_ldap_manager, method, current
+    ):
+        if current is None:
+            _found(mock_ldap_manager)
+        else:
+            _found(mock_ldap_manager, userAccountControl=current)
+        data = parse_response(getattr(user_tools, method)("jdoe"))
+        assert data["success"] is False
+        assert "could not be read" in data["error"]
+        mock_ldap_manager.modify.assert_not_called()
 
     @pytest.mark.parametrize("method", ["enable_user", "disable_user"])
     def test_not_found(self, user_tools, mock_ldap_manager, method):
@@ -194,7 +223,7 @@ class TestEnableDisable:
 
     @pytest.mark.parametrize("method", ["enable_user", "disable_user"])
     def test_ldap_error(self, user_tools, mock_ldap_manager, method):
-        _found(mock_ldap_manager)
+        _found(mock_ldap_manager, userAccountControl=512)
         mock_ldap_manager.modify.side_effect = LDAPException("denied")
         data = parse_response(getattr(user_tools, method)("jdoe"))
         assert data["success"] is False
