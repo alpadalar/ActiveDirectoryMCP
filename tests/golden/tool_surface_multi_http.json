@@ -194,6 +194,10 @@
           "default": null,
           "nullable": true,
           "type": "string"
+        },
+        "force": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [

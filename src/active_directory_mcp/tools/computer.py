@@ -430,12 +430,17 @@ class ComputerTools(BaseTool):
         except Exception as e:
             return self._handle_ldap_error(e, "modify_computer", computer_name)
 
-    def delete_computer(self, computer_name: str) -> List[Content]:
+    def delete_computer(self, computer_name: str, force: bool = False) -> List[Content]:
         """
         Delete a computer from Active Directory.
 
+        AD refuses to delete an object that has child objects. Computers often do:
+        BitLocker recovery keys, TPM information, RDP or Hyper-V service connection points.
+
         Args:
             computer_name: Computer name to delete
+            force: Also delete the computer's child objects, BitLocker recovery keys
+                included (default: False, which refuses and lists them instead)
 
         Returns:
             List of MCP content objects with deletion result
@@ -466,19 +471,59 @@ class ComputerTools(BaseTool):
 
             computer_dn = computer_results[0]["dn"]
 
-            self.logger.info(f"Deleting computer: {computer_name} ({computer_dn})")
+            children = [
+                entry
+                for entry in self.ldap.search(
+                    search_base=computer_dn,
+                    search_filter="(objectClass=*)",
+                    attributes=["objectClass"],
+                )
+                if entry["dn"].lower() != computer_dn.lower()
+            ]
+            child_classes: Dict[str, int] = {}
+            for entry in children:
+                classes = entry["attributes"].get("objectClass") or ["unknown"]
+                # The last value is the most specific class, e.g. msFVE-RecoveryInformation.
+                name = classes[-1] if isinstance(classes, list) else str(classes)
+                child_classes[name] = child_classes.get(name, 0) + 1
 
-            # Delete computer
-            success = self.ldap.delete(computer_dn)
+            if children and not force:
+                return self._format_response(
+                    {
+                        "success": False,
+                        "error": (
+                            "Computer has child objects; nothing was deleted. "
+                            "Use force=True to delete them together with the computer."
+                        ),
+                        "computer_name": computer_name,
+                        "dn": computer_dn,
+                        "child_count": len(children),
+                        "child_classes": child_classes,
+                    },
+                    "delete_computer",
+                )
+
+            self.logger.info(
+                f"Deleting computer: {computer_name} ({computer_dn}), {len(children)} child objects"
+            )
+
+            # force uses Tree Delete, also for children the bind account cannot see
+            success = self.ldap.delete(computer_dn, tree=force)
 
             if success:
                 log_ldap_operation(
-                    "delete_computer", computer_dn, True, f"Deleted computer: {computer_name}"
+                    "delete_computer",
+                    computer_dn,
+                    True,
+                    f"Deleted computer: {computer_name}, {len(children)} child objects",
                 )
 
+                data: Dict[str, Any] = {"computer_name": computer_name, "dn": computer_dn}
+                if children:
+                    data["deleted_child_count"] = len(children)
+                    data["deleted_child_classes"] = child_classes
                 return self._success_response(
-                    f"Computer '{computer_name}' deleted successfully",
-                    {"computer_name": computer_name, "dn": computer_dn},
+                    f"Computer '{computer_name}' deleted successfully", data
                 )
             else:
                 raise Exception("Failed to delete computer")

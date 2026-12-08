@@ -293,8 +293,8 @@ def _handlers(ctx: ToolContext) -> Dict[str, Callable[..., Any]]:
     def modify_computer(computer_name: str, attributes: dict) -> Any:
         return computers.modify_computer(computer_name, attributes)
 
-    def delete_computer(computer_name: str) -> Any:
-        return computers.delete_computer(computer_name)
+    def delete_computer(computer_name: str, force: bool = False) -> Any:
+        return computers.delete_computer(computer_name, force)
 
     def enable_computer(computer_name: str) -> Any:
         return computers.enable_computer(computer_name)

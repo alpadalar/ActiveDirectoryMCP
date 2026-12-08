@@ -535,6 +535,20 @@ class TestLostConnection:
         assert manager._connection is conn
         conn.unbind.assert_not_called()
 
+    def test_tree_delete_sends_the_tree_delete_control(self, manager, ldap3_seam):
+        (conn,) = self._connections(ldap3_seam, count=1)
+        conn.delete.return_value = True
+        assert manager.delete("CN=a", tree=True) is True
+        conn.delete.assert_called_once_with(
+            "CN=a", controls=[("1.2.840.113556.1.4.805", True, None)]
+        )
+
+    def test_plain_delete_sends_no_control(self, manager, ldap3_seam):
+        (conn,) = self._connections(ldap3_seam, count=1)
+        conn.delete.return_value = True
+        assert manager.delete("CN=a") is True
+        conn.delete.assert_called_once_with("CN=a")
+
     def test_connection_is_reused_while_recently_used(self, manager, ldap3_seam):
         first, _ = self._connections(ldap3_seam)
         with patch.object(lm.time, "monotonic", side_effect=[1000.0, 1299.0, 1299.0]):
