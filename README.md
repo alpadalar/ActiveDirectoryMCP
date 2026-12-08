@@ -319,10 +319,14 @@ Plaintext keys are never read from the config file. Clients send `Authorization:
 
 46 tools. The risk column is what `security.allow_writes` and `security.allow_destructive`
 enforce: read tools always run, write tools need `allow_writes`, destructive tools need both
-settings. Each tool also advertises its risk to the client as MCP tool annotations: read tools
-carry `readOnlyHint: true`, destructive tools `destructiveHint: true`, write tools neither. A
-client can use them to group tools or to ask before a change; the server-side settings above
-remain what is enforced.
+settings. Each tool also advertises its risk to the client as MCP tool annotations, all four
+hints always set as booleans: read tools carry `readOnlyHint: true`, destructive tools
+`destructiveHint: true`, write tools neither; `idempotentHint` is true for read tools and for
+write or destructive tools that a repeated call changes no further (modify, enable, disable,
+group membership, move, delete), and false for the `create_*` tools and the two password
+resets; `openWorldHint` is false everywhere, since the server only talks to the configured
+domain controllers. A client can use them to group tools or to ask before a change; the
+server-side settings above remain what is enforced.
 
 ### Users
 
